@@ -122,26 +122,25 @@ Requires the same env as the backend (`DATABASE_URL`, `BETTER_AUTH_SECRET`, etc.
 
 ## Deployment
 
-Deployments use GitHub Actions, Docker Hub, and [Dokploy](https://dokploy.com/). Images are built from each app’s `Dockerfile` at the monorepo root.
+Deployments use GitHub Actions ([deploy.yml](./.github/workflows/deploy.yml)), Docker Hub (`<user>/depense-<app>`), and [Dokploy](https://dokploy.com/). Images are built from each app’s `Dockerfile` at the monorepo root.
 
-### Staging
+| Trigger                                      | What happens                                                                                                                                 |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Push to `main` (or manual workflow dispatch) | CI → build `admin`, `backend`, `frontend` with `APP_ENV=staging` → push `:staging` and `:<sha>` → Dokploy staging deploy of all apps         |
+| Tag `vX.Y.Z`                                 | CI → build only the apps listed in the tag with `APP_ENV=production` → push `:X.Y.Z` and `:latest` → Dokploy production deploy of those apps |
 
-| Trigger                                      | What happens                                                                                                                            |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Push to `main` (or manual workflow dispatch) | CI → build `admin`, `backend`, `frontend` with `APP_ENV=staging` → push `*:staging` and `*:<sha>` tags → Dokploy staging deploy per app |
+All apps are deployed in a single step once every image is built, so they never run mismatched versions. Set the backend runtime env (database, secrets, URLs) in Dokploy.
 
-Configure GitHub secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `DOKPLOY_DOMAIN`, `DOKPLOY_API_KEY`, and `DOKPLOY_STAGING_{ADMIN,BACKEND,FRONTEND}_APP_ID`.
+Configure GitHub secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `DOKPLOY_DOMAIN`, `DOKPLOY_API_KEY`, `DOKPLOY_STAGING_{ADMIN,BACKEND,FRONTEND}_APP_ID` and `DOKPLOY_PROD_{ADMIN,BACKEND,FRONTEND}_APP_ID`.
 
-### Production
+### Version
 
-| Trigger                                         | What happens                                                                         |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Git tag `admin@*`, `backend@*`, or `frontend@*` | Build single app image → push `:latest` and `:<version>` → Dokploy production deploy |
+The version lives only in git tags (no release commit, the `version` of the `package.json` files is not used). It is passed to the Docker build as `APP_VERSION` and written to `version.json` in each image: `X.Y.Z` in production, the short commit SHA on staging, `dev` locally. The backend serves it on `GET /api/version`, the frontend and admin nginx serve `/version.json`, and the admin dashboard shows the version of all three apps.
 
-Web apps are built with `APP_ENV=production`. The backend image does not pass `APP_ENV` at build time; set runtime env in Dokploy (database, secrets, URLs).
+### Releasing to production
 
-Production releases typically use [Changesets](https://github.com/changesets/changesets): `pnpm run release:prepare`, then `pnpm run release:version` and `pnpm run release:push`.
+```bash
+pnpm run release
+```
 
-Configure GitHub secrets: same Docker Hub and Dokploy keys, plus `DOKPLOY_PROD_{ADMIN,BACKEND,FRONTEND}_APP_ID`.
-
-Workflow definitions: [.github/workflows/staging.yml](./.github/workflows/staging.yml), [.github/workflows/production.yml](./.github/workflows/production.yml).
+Asks for the semver bump and the apps to redeploy (pre-selected: the apps changed since the last release), then pushes an annotated tag whose message contains `apps: frontend,backend`. For a hotfix, branch from the current production tag, commit, push the branch, run `pnpm run release` from it, then merge it into `main`.

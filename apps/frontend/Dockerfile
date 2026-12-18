@@ -44,6 +44,10 @@ COPY apps/frontend/nginx.conf /etc/nginx/conf.d/default.conf
 # This script runs on container startup to replace MY_APP_* placeholders
 COPY --chmod=755 apps/frontend/env.sh /docker-entrypoint.d/env.sh
 
+# Last step so a new version keeps the cached layers above
+ARG APP_VERSION=dev
+RUN echo "{\"version\":\"$APP_VERSION\"}" > /usr/share/nginx/html/version.json
+
 EXPOSE 80
 
 CMD ["nginx", "-g", "daemon off;"]

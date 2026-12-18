@@ -57,4 +57,9 @@ COPY --from=builder --chown=user:group /app/.env.shared /app/.env.shared
 COPY --from=prod-deps --chown=user:group /app/node_modules /app/node_modules
 COPY --from=prod-deps --chown=user:group /app/pnpm-lock.yaml /app/
 
+# Last step so a new version keeps the cached layers above.
+# Read from the working directory of `pnpm --filter=backend run start` by src/routes/version.ts.
+ARG APP_VERSION=dev
+RUN echo "{\"version\":\"$APP_VERSION\"}" > /app/apps/backend/version.json
+
 CMD ["pnpm", "--filter=backend", "run", "start"]

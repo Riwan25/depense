@@ -13,7 +13,7 @@ import {
 import { ENV } from "varlock/env";
 
 import { useAPIHealth } from "@/features/api-health";
-import { APP_VERSION } from "@/lib/app-version";
+import { highestVersion, useAppVersions } from "@/features/app-versions";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -21,6 +21,7 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   const { data, isPending, isError, refetch, isFetching } = useAPIHealth();
+  const versions = useAppVersions();
 
   return (
     <>
@@ -67,12 +68,24 @@ function Index() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">App Version</CardTitle>
+            <CardTitle className="text-sm font-medium">Version</CardTitle>
             <Activity className="text-muted-foreground h-4 w-4" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">v{APP_VERSION}</div>
-            <p className="text-muted-foreground text-xs">Current version</p>
+            {versions.data ? (
+              <>
+                <div className="text-2xl font-bold">
+                  {formatVersion(highestVersion(versions.data))}
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  Frontend {formatVersion(versions.data.frontend)} · Admin{" "}
+                  {formatVersion(versions.data.admin)} · Backend{" "}
+                  {formatVersion(versions.data.backend)}
+                </p>
+              </>
+            ) : (
+              <div className="text-muted-foreground text-sm">Chargement…</div>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -129,4 +142,10 @@ function Index() {
       </Card>
     </>
   );
+}
+
+/// Releases get a "v" prefix; "dev" and staging commit SHAs stay as they are.
+function formatVersion(version: string | null) {
+  if (!version) return "?";
+  return /^\d+\.\d+\.\d+$/.test(version) ? `v${version}` : version;
 }

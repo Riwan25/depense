@@ -12,6 +12,7 @@ import { dashboardsRoutes } from "./dashboards";
 import { healthRoutes } from "./health";
 import { statsRoutes } from "./stats";
 import { transactionsRoutes } from "./transactions";
+import { versionRoutes } from "./version";
 
 export const routes = new Hono()
   .use(useAuth)
@@ -28,6 +29,7 @@ export const routes = new Hono()
   //////////////////////////////////////////////////
   // Add routes with logging middleware applied here
   .route("/health", healthRoutes)
+  .route("/version", versionRoutes)
   .route("/categories", categoriesRoutes)
   .route("/category-groups", categoryGroupsRoutes)
   .route("/transactions", transactionsRoutes)

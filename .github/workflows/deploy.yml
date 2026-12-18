@@ -1,0 +1,170 @@
+# Push to main      → CI → build all images (APP_ENV=staging)            → deploy all apps to staging
+# Push tag vX.Y.Z   → CI → build apps listed in the tag's `apps:` line   → deploy them to production
+#
+# Release tags are created by `pnpm release` (scripts/release.mjs).
+#
+# Secrets:
+#   DOCKERHUB_USERNAME, DOCKERHUB_TOKEN                   Docker Hub login (images: <user>/depense-<app>)
+#   DOKPLOY_DOMAIN, DOKPLOY_API_KEY                       Dokploy API
+#   DOKPLOY_STAGING_{FRONTEND,ADMIN,BACKEND}_APP_ID       Dokploy application id of each staging app
+#   DOKPLOY_PROD_{FRONTEND,ADMIN,BACKEND}_APP_ID          Dokploy application id of each production app
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    # Not evaluated for tag pushes: every release tag runs.
+    paths:
+      - "apps/**"
+      - "packages/**"
+      - "scripts/ci/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/deploy.yml"
+      - ".dockerignore"
+      - ".env.shared"
+      - ".npmrc"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      apps: ${{ steps.plan.outputs.apps }}
+      apps_list: ${{ steps.plan.outputs.apps_list }}
+      app_env: ${{ steps.plan.outputs.app_env }}
+      target: ${{ steps.plan.outputs.target }}
+      environment: ${{ steps.plan.outputs.environment }}
+      version: ${{ steps.plan.outputs.version }}
+      image_tags: ${{ steps.plan.outputs.image_tags }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Pick apps, environment and version
+        id: plan
+        run: |
+          set -eu
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+            # actions/checkout doesn't keep the annotated tag object, fetch it to read its message.
+            git fetch --force --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+            MESSAGE=$(git for-each-ref --format='%(contents)' "refs/tags/$TAG")
+            APPS=$(printf '%s\n' "$MESSAGE" | sed -n 's/^apps:[[:space:]]*//p' | head -n 1 | tr ',' ' ')
+            if [ -z "$APPS" ]; then
+              echo "::error::Tag $TAG has no 'apps:' line. Create release tags with 'pnpm release'."
+              exit 1
+            fi
+            echo "app_env=production" >> "$GITHUB_OUTPUT"
+            echo "target=PROD" >> "$GITHUB_OUTPUT"
+            echo "environment=production" >> "$GITHUB_OUTPUT"
+            VERSION="${TAG#v}"
+            echo "image_tags=$VERSION latest" >> "$GITHUB_OUTPUT"
+          else
+            APPS="frontend admin backend"
+            echo "app_env=staging" >> "$GITHUB_OUTPUT"
+            echo "target=STAGING" >> "$GITHUB_OUTPUT"
+            echo "environment=staging" >> "$GITHUB_OUTPUT"
+            VERSION=$(git rev-parse --short HEAD)
+            echo "image_tags=$VERSION staging" >> "$GITHUB_OUTPUT"
+          fi
+
+          JSON=""
+          for app in $APPS; do
+            case "$app" in
+              frontend|admin|backend) ;;
+              *) echo "::error::Unknown app '$app'"; exit 1 ;;
+            esac
+            JSON="${JSON:+$JSON,}\"$app\""
+          done
+          echo "apps=[$JSON]" >> "$GITHUB_OUTPUT"
+          echo "apps_list=$APPS" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Apps: $APPS | version: $VERSION"
+
+  docker:
+    name: Build & Push ${{ matrix.app }} Image
+    needs: [ci, plan]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.apps) }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute image tags
+        id: meta
+        env:
+          IMAGE_TAGS: ${{ needs.plan.outputs.image_tags }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          IMAGE="$DOCKERHUB_USERNAME/$(jq -r '.name' ./package.json)-${{ matrix.app }}"
+          {
+            echo "tags<<EOF"
+            for tag in $IMAGE_TAGS; do echo "$IMAGE:$tag"; done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push ${{ matrix.app }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./apps/${{ matrix.app }}/Dockerfile
+          push: true
+          build-args: |
+            APP_ENV=${{ needs.plan.outputs.app_env }}
+            APP_VERSION=${{ needs.plan.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.plan.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          platforms: linux/amd64
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,scope=${{ matrix.app }},mode=max
+
+  # A single deploy job waits for every image of the run, then triggers all Dokploy deployments
+  # together, so apps are not left running different versions while a slower image builds.
+  deploy:
+    name: Deploy to ${{ needs.plan.outputs.environment }}
+    needs: [plan, docker]
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.environment }}
+    concurrency:
+      group: deploy-${{ needs.plan.outputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Trigger Dokploy deployments
+        env:
+          DOKPLOY_DOMAIN: ${{ secrets.DOKPLOY_DOMAIN }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_STAGING_FRONTEND_APP_ID: ${{ secrets.DOKPLOY_STAGING_FRONTEND_APP_ID }}
+          DOKPLOY_STAGING_ADMIN_APP_ID: ${{ secrets.DOKPLOY_STAGING_ADMIN_APP_ID }}
+          DOKPLOY_STAGING_BACKEND_APP_ID: ${{ secrets.DOKPLOY_STAGING_BACKEND_APP_ID }}
+          DOKPLOY_PROD_FRONTEND_APP_ID: ${{ secrets.DOKPLOY_PROD_FRONTEND_APP_ID }}
+          DOKPLOY_PROD_ADMIN_APP_ID: ${{ secrets.DOKPLOY_PROD_ADMIN_APP_ID }}
+          DOKPLOY_PROD_BACKEND_APP_ID: ${{ secrets.DOKPLOY_PROD_BACKEND_APP_ID }}
+        run: sh scripts/ci/dokploy-deploy.sh ${{ needs.plan.outputs.target }} ${{ needs.plan.outputs.apps_list }}
