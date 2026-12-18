@@ -124,10 +124,10 @@ Requires the same env as the backend (`DATABASE_URL`, `BETTER_AUTH_SECRET`, etc.
 
 Deployments use GitHub Actions ([deploy.yml](./.github/workflows/deploy.yml)), Docker Hub (`<user>/depense-<app>`), and [Dokploy](https://dokploy.com/). Images are built from each app’s `Dockerfile` at the monorepo root.
 
-| Trigger                                      | What happens                                                                                                                                 |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Push to `main` (or manual workflow dispatch) | CI → build `admin`, `backend`, `frontend` with `APP_ENV=staging` → push `:staging` and `:<sha>` → Dokploy staging deploy of all apps         |
-| Tag `vX.Y.Z`                                 | CI → build only the apps listed in the tag with `APP_ENV=production` → push `:X.Y.Z` and `:latest` → Dokploy production deploy of those apps |
+| Trigger                                      | What happens                                                                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Push to `main` (or manual workflow dispatch) | CI → build `admin`, `backend`, `frontend` with `APP_ENV=staging` → push `:staging` and `:<sha>` → Dokploy staging deploy of all apps                  |
+| Tag `vX.Y.Z`                                 | CI → build only the apps listed in the tag with `APP_ENV=production` → push `:X.Y.Z`, `:prod` and `:latest` → Dokploy production deploy of those apps |
 
 All apps are deployed in a single step once every image is built, so they never run mismatched versions. Set the backend runtime env (database, secrets, URLs) in Dokploy.
 

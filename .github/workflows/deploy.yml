@@ -69,7 +69,7 @@ jobs:
             echo "target=PROD" >> "$GITHUB_OUTPUT"
             echo "environment=production" >> "$GITHUB_OUTPUT"
             VERSION="${TAG#v}"
-            echo "image_tags=$VERSION latest" >> "$GITHUB_OUTPUT"
+            echo "image_tags=$VERSION prod latest" >> "$GITHUB_OUTPUT"
           else
             APPS="frontend admin backend"
             echo "app_env=staging" >> "$GITHUB_OUTPUT"
